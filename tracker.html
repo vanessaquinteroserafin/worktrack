@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WorkTrack — Mi Turno</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<!-- Firebase -->
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getDatabase, ref, set, onDisconnect } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+// ════════════════════════════════════════════════════
+//  🔧 CONFIGURACIÓN FIREBASE
+//  Reemplaza estos valores con los de tu proyecto Firebase.
+//  Instrucciones al final de este archivo.
+// ════════════════════════════════════════════════════
+const firebaseConfig = {
+  apiKey: "AIzaSyACYf8MEmzgRIRonNKmCKfjsJy4icsl61k",
+  authDomain: "trabajo-remoto-9e1c8.firebaseapp.com",
+  databaseURL: "https://trabajo-remoto-9e1c8-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "trabajo-remoto-9e1c8",
+  storageBucket: "trabajo-remoto-9e1c8.firebasestorage.app",
+  messagingSenderId: "226427037581",
+  appId: "1:226427037581:web:ac6b7dba9ed14c52a53fc4"
+};
+// ════════════════════════════════════════════════════
+
+let app, db;
+let watchId = null;
+let startTime = null;
+let timerInterval = null;
+let updateCount = 0;
+let sessionId = null;
+let map, marker, trail, trailCoords = [];
+let isTracking = false;
+
+try {
+  app = initializeApp(firebaseConfig);
+  db = getDatabase(app);
+  window._db = db;
+  window._ref = ref;
+  window._set = set;
+  window._onDisconnect = onDisconnect;
+  document.getElementById('firebase-status').textContent = '✅ Firebase conectado';
+  document.getElementById('firebase-status').style.color = '#00e5a0';
+} catch(e) {
+  document.getElementById('firebase-status').textContent = '⚠️ Configura Firebase (ver instrucciones abajo)';
+  document.getElementById('firebase-status').style.color = '#ff5e3a';
+}
+</script>
+<style>
+:root {
+  --bg: #080b0f;
+  --panel: #0f1318;
+  --card: #141920;
+  --border: #1c2433;
+  --accent: #00e5a0;
+  --accent2: #3d9dff;
+  --warn: #ff5e3a;
+  --text: #dde4f0;
+  --muted: #4a5568;
+  --mono: 'Space Mono', monospace;
+  --sans: 'Syne', sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  min-height: 100vh;
+}
+
+/* ── TOP BAR ── */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 24px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; z-index: 999;
+}
+.logo { font-weight: 800; font-size: 1.15rem; }
+.logo em { color: var(--accent); font-style: normal; }
+.badge {
+  display: flex; align-items: center; gap: 7px;
+  font-family: var(--mono); font-size: 0.7rem;
+  padding: 5px 12px; border-radius: 99px;
+  border: 1px solid var(--border); background: var(--bg);
+}
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.dot.on { background: var(--accent); animation: glow 1.8s infinite; }
+.dot.err { background: var(--warn); }
+@keyframes glow {
+  0%,100% { box-shadow: 0 0 0 0 rgba(0,229,160,.5); }
+  50%      { box-shadow: 0 0 0 5px rgba(0,229,160,0); }
+}
+
+/* ── LAYOUT ── */
+.layout {
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  height: calc(100vh - 53px);
+}
+
+/* ── SIDEBAR ── */
+.sidebar {
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  overflow-y: auto;
+}
+.sidebar::-webkit-scrollbar { width: 3px; }
+.sidebar::-webkit-scrollbar-thumb { background: var(--border); }
+
+.section {
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.sec-title {
+  font-family: var(--mono); font-size: 0.6rem;
+  letter-spacing: 2.5px; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 12px;
+}
+
+/* Profile */
+.profile { display: flex; align-items: center; gap: 14px; }
+.avatar {
+  width: 50px; height: 50px; border-radius: 12px; flex-shrink: 0;
+  background: linear-gradient(135deg, var(--accent2), var(--accent));
+  display: flex; align-items: center; justify-content: center;
+  font-size: 1.4rem;
+}
+.profile-info { flex: 1; }
+.pname {
+  font-weight: 800; font-size: 1rem;
+  outline: none; cursor: pointer;
+  border-bottom: 1px dashed transparent;
+  transition: border-color .2s;
+}
+.pname:focus { border-color: var(--accent); }
+.prole {
+  font-family: var(--mono); font-size: 0.7rem; color: var(--muted);
+  margin-top: 3px; outline: none; cursor: pointer;
+}
+.prole:focus { color: var(--text); }
+.edit-hint { font-size: 0.62rem; color: var(--muted); font-family: var(--mono); margin-top: 6px; }
+
+/* Stats */
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.stat {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px;
+}
+.slabel { font-family: var(--mono); font-size: 0.58rem; letter-spacing: 1.5px; text-transform: uppercase; color: var(--muted); }
+.sval { font-family: var(--mono); font-size: 1rem; font-weight: 700; margin-top: 5px; color: var(--accent); }
+.sval.blue { color: var(--accent2); }
+.sval.sm { font-size: 0.78rem; }
+
+/* Coords */
+.coord-row { display: flex; justify-content: space-between; padding: 5px 0; font-family: var(--mono); font-size: 0.75rem; }
+.ck { color: var(--muted); }
+.cv { color: var(--text); }
+.acc-bar { margin-top: 8px; height: 2px; background: var(--border); border-radius: 1px; }
+.acc-fill { height: 100%; background: var(--accent); border-radius: 1px; transition: width .5s; width: 0%; }
+.acc-txt { font-family: var(--mono); font-size: 0.62rem; color: var(--muted); margin-top: 5px; }
+
+/* Share */
+.share-box {
+  display: flex; gap: 7px; margin-top: 10px;
+}
+.url-input {
+  flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 11px; font-family: var(--mono); font-size: 0.68rem; color: var(--accent2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  cursor: default; outline: none;
+}
+.ico-btn {
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 11px; cursor: pointer;
+  color: var(--text); font-size: 0.85rem; transition: all .2s;
+  white-space: nowrap; font-family: var(--mono); font-size: 0.7rem;
+}
+.ico-btn:hover { border-color: var(--accent); color: var(--accent); }
+.share-note { font-size: 0.72rem; color: var(--muted); line-height: 1.5; }
+
+/* Controls */
+.controls { display: flex; gap: 8px; padding: 16px 20px; }
+.btn {
+  flex: 1; padding: 13px; border-radius: 10px; border: none;
+  font-family: var(--sans); font-weight: 700; font-size: 0.85rem;
+  cursor: pointer; transition: all .2s; letter-spacing: .3px;
+}
+.btn-go { background: var(--accent); color: #000; }
+.btn-go:hover { filter: brightness(1.1); transform: translateY(-1px); }
+.btn-go:disabled { opacity: .35; cursor: not-allowed; transform: none; }
+.btn-end { background: transparent; color: var(--warn); border: 1px solid var(--warn); }
+.btn-end:hover { background: rgba(255,94,58,.1); }
+.btn-end:disabled { opacity: .3; cursor: not-allowed; }
+
+/* Log */
+.log-wrap { flex: 1; overflow-y: auto; }
+.log-wrap::-webkit-scrollbar { width: 3px; }
+.log-wrap::-webkit-scrollbar-thumb { background: var(--border); }
+.log-entry {
+  display: flex; gap: 10px; padding: 9px 20px;
+  border-bottom: 1px solid rgba(28,36,51,.6);
+  animation: slid .25s ease;
+}
+@keyframes slid { from { opacity:0; transform: translateY(-3px); } to { opacity:1; transform: none; } }
+.lt { font-family: var(--mono); font-size: 0.6rem; color: var(--muted); padding-top: 2px; white-space: nowrap; min-width: 52px; }
+.lm { font-size: 0.75rem; color: var(--text); line-height: 1.45; }
+.lm .hi { color: var(--accent); font-family: var(--mono); font-size: 0.68rem; }
+
+/* Firebase note */
+.fb-note {
+  margin: 10px 20px 0;
+  background: rgba(255,94,58,.08); border: 1px solid rgba(255,94,58,.2);
+  border-radius: 10px; padding: 12px;
+  font-size: 0.72rem; line-height: 1.6; color: var(--text);
+}
+.fb-note a { color: var(--accent2); }
+.fb-note code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-family: var(--mono); font-size: 0.68rem; }
+#firebase-status { font-family: var(--mono); font-size: 0.7rem; margin-bottom: 8px; }
+
+/* ── MAP ── */
+#map { width: 100%; height: 100%; }
+.map-wrap { position: relative; flex: 1; }
+
+.clock-overlay {
+  position: absolute; top: 14px; right: 14px; z-index: 500;
+  background: rgba(15,19,24,.9); backdrop-filter: blur(10px);
+  border: 1px solid var(--border); border-radius: 12px;
+  padding: 12px 16px;
+}
+#clock { font-family: var(--mono); font-size: 1.5rem; font-weight: 700; color: var(--accent); letter-spacing: 2px; }
+#cdate { font-family: var(--mono); font-size: 0.62rem; color: var(--muted); margin-top: 2px; }
+
+.map-empty {
+  position: absolute; inset: 0; z-index: 10;
+  background: var(--bg); display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 10px;
+  transition: opacity .4s;
+}
+.map-empty.gone { opacity: 0; pointer-events: none; }
+.me-icon { font-size: 2.8rem; opacity: .25; }
+.me-txt { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); text-align: center; max-width: 200px; line-height: 1.6; }
+
+/* responsive */
+@media (max-width: 750px) {
+  .layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; }
+  .map-wrap { height: 55vh; }
+}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo">Work<em>Track</em> <span style="font-size:.65rem;color:var(--muted);font-family:var(--mono);margin-left:6px;">EMISOR</span></div>
+  <div class="badge"><div class="dot" id="sdot"></div><span id="stxt">Inactivo</span></div>
+</div>
+
+<div class="layout">
+  <div class="sidebar">
+
+    <!-- Profile -->
+    <div class="section">
+      <div class="sec-title">Mi perfil</div>
+      <div class="profile">
+        <div class="avatar">👤</div>
+        <div class="profile-info">
+          <div class="pname" id="pname" contenteditable="true">Tu Nombre</div>
+          <div class="prole" id="prole" contenteditable="true">Cargo · Área</div>
+        </div>
+      </div>
+      <div class="edit-hint">✏️ Toca para editar nombre y cargo</div>
+    </div>
+
+    <!-- Stats -->
+    <div class="section">
+      <div class="sec-title">Estadísticas</div>
+      <div class="stats">
+        <div class="stat"><div class="slabel">Tiempo activo</div><div class="sval" id="stime">00:00:00</div></div>
+        <div class="stat"><div class="slabel">Actualizaciones</div><div class="sval blue" id="supdates">0</div></div>
+        <div class="stat"><div class="slabel">Precisión GPS</div><div class="sval sm" id="sacc">—</div></div>
+        <div class="stat"><div class="slabel">Estado</div><div class="sval sm" id="sestado" style="color:var(--muted)">Detenido</div></div>
+      </div>
+    </div>
+
+    <!-- Coords -->
+    <div class="section">
+      <div class="sec-title">Coordenadas actuales</div>
+      <div class="coord-row"><span class="ck">LAT</span><span class="cv" id="clat">—</span></div>
+      <div class="coord-row"><span class="ck">LNG</span><span class="cv" id="clng">—</span></div>
+      <div class="coord-row"><span class="ck">ALT</span><span class="cv" id="calt">—</span></div>
+      <div class="acc-bar"><div class="acc-fill" id="afill"></div></div>
+      <div class="acc-txt" id="atxt"></div>
+    </div>
+
+    <!-- Share -->
+    <div class="section">
+      <div class="sec-title">Enlace para tu jefe</div>
+      <p class="share-note">Tu jefe abre este enlace en cualquier dispositivo y ve tu posición en tiempo real.</p>
+      <div class="share-box" style="margin-top:10px;">
+        <input class="url-input" id="share-url" readonly value="Inicia el rastreo primero" />
+        <button class="ico-btn" id="copybtn">Copiar</button>
+      </div>
+    </div>
+
+    <!-- Firebase note -->
+    <div class="fb-note" id="fb-note">
+      <div id="firebase-status">⏳ Cargando Firebase...</div>
+      <strong>⚙️ Configuración necesaria:</strong><br>
+      1. Ve a <a href="https://console.firebase.google.com" target="_blank">console.firebase.google.com</a><br>
+      2. Crea un proyecto gratis → Realtime Database → Crear DB<br>
+      3. Reglas: <code>".read": true, ".write": true</code><br>
+      4. En Configuración del proyecto copia tus credenciales al bloque <code>firebaseConfig</code> arriba en el código.<br>
+      5. Abre los dos archivos HTML en tu navegador.
+    </div>
+
+    <!-- Controls -->
+    <div class="controls">
+      <button class="btn btn-go" id="btngo" onclick="startTracking()">▶ Iniciar</button>
+      <button class="btn btn-end" id="btnend" onclick="stopTracking()" disabled>■ Detener</button>
+    </div>
+
+    <div class="sec-title" style="padding: 14px 20px 6px; border-top: 1px solid var(--border);">Registro de actividad</div>
+    <div class="log-wrap" id="logwrap"></div>
+
+  </div>
+
+  <!-- MAP -->
+  <div class="map-wrap">
+    <div class="map-empty" id="mapempty">
+      <div class="me-icon">📡</div>
+      <div class="me-txt">Presiona "Iniciar" para transmitir tu ubicación</div>
+    </div>
+    <div id="map"></div>
+    <div class="clock-overlay">
+      <div id="clock">00:00:00</div>
+      <div id="cdate">—</div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── MAP SETUP ──
+const map = L.map('map', { zoomControl: true });
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  attribution: '© OpenStreetMap © CARTO', subdomains: 'abcd', maxZoom: 20
+}).addTo(map);
+map.setView([4.6, -74.08], 13);
+
+const mkIcon = L.divIcon({
+  html: `<div style="width:20px;height:20px;background:#00e5a0;border:3px solid #fff;border-radius:50%;box-shadow:0 0 0 4px rgba(0,229,160,.3),0 2px 8px rgba(0,0,0,.6)"></div>`,
+  className: '', iconSize: [20,20], iconAnchor: [10,10]
+});
+
+let marker, trail, trailCoords = [];
+let watchId = null, startTime = null, timerInterval = null, updateCount = 0;
+let sessionId = localStorage.getItem('wt_session') || null;
+
+// ── CLOCK ──
+function tick() {
+  const n = new Date();
+  document.getElementById('clock').textContent = n.toLocaleTimeString('es-CO', { hour12: false });
+  document.getElementById('cdate').textContent = n.toLocaleDateString('es-CO', { weekday:'long', day:'numeric', month:'long' });
+}
+tick(); setInterval(tick, 1000);
+
+function pad(n) { return String(n).padStart(2,'0'); }
+function updateTimer() {
+  if (!startTime) return;
+  const e = Math.floor((Date.now() - startTime) / 1000);
+  document.getElementById('stime').textContent = `${pad(Math.floor(e/3600))}:${pad(Math.floor((e%3600)/60))}:${pad(e%60)}`;
+}
+
+function log(msg, hi='') {
+  const w = document.getElementById('logwrap');
+  const t = new Date().toLocaleTimeString('es-CO', { hour12:false });
+  const d = document.createElement('div');
+  d.className = 'log-entry';
+  d.innerHTML = `<span class="lt">${t}</span><span class="lm">${msg}${hi ? ` <span class="hi">${hi}</span>` : ''}</span>`;
+  w.prepend(d);
+}
+
+// ── GENERATE SESSION ──
+function genSession() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let id = '';
+  for (let i = 0; i < 8; i++) id += chars[Math.floor(Math.random() * chars.length)];
+  return id;
+}
+
+function buildViewerUrl(sid) {
+  // Same folder, viewer.html with session param
+  const base = window.location.href.replace('tracker.html','viewer.html');
+  return `${base}?s=${sid}`;
+}
+
+// ── WRITE TO FIREBASE ──
+async function pushLocation(lat, lng, accuracy, altitude, speed) {
+  if (!window._db || !sessionId) return;
+  const name = document.getElementById('pname').textContent.trim() || 'Trabajador';
+  const role = document.getElementById('prole').textContent.trim() || '';
+  const payload = {
+    lat, lng, accuracy,
+    altitude: altitude ?? null,
+    speed: speed ?? null,
+    name, role,
+    ts: Date.now(),
+    active: true
+  };
+  try {
+    await window._set(window._ref(window._db, `sessions/${sessionId}`), payload);
+  } catch(e) {
+    log('⚠️ Error Firebase:', e.message);
+  }
+}
+
+async function setOffline() {
+  if (!window._db || !sessionId) return;
+  try {
+    await window._set(window._ref(window._db, `sessions/${sessionId}/active`), false);
+  } catch(e) {}
+}
+
+// ── START ──
+function startTracking() {
+  if (!navigator.geolocation) { log('⚠️ Geolocalización no soportada.'); return; }
+
+  // Create or reuse session
+  if (!sessionId) {
+    sessionId = genSession();
+    localStorage.setItem('wt_session', sessionId);
+  }
+
+  document.getElementById('btngo').disabled = true;
+  document.getElementById('btnend').disabled = false;
+  document.getElementById('sdot').className = 'dot on';
+  document.getElementById('stxt').textContent = 'Transmitiendo';
+  document.getElementById('sestado').textContent = 'Activo';
+  document.getElementById('sestado').style.color = 'var(--accent)';
+  document.getElementById('mapempty').classList.add('gone');
+
+  startTime = Date.now(); updateCount = 0;
+  timerInterval = setInterval(updateTimer, 1000);
+
+  const viewUrl = buildViewerUrl(sessionId);
+  document.getElementById('share-url').value = viewUrl;
+
+  // onDisconnect: mark offline if tab closes
+  if (window._db && window._onDisconnect) {
+    const r = window._ref(window._db, `sessions/${sessionId}/active`);
+    window._onDisconnect(r).set(false);
+  }
+
+  log('📡 Sesión iniciada. ID:', sessionId);
+  log('🔗 Enlace generado para tu jefe');
+
+  watchId = navigator.geolocation.watchPosition(onPos, onErr, {
+    enableHighAccuracy: true, maximumAge: 8000, timeout: 15000
+  });
+}
+
+// ── STOP ──
+async function stopTracking() {
+  if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+  clearInterval(timerInterval);
+  await setOffline();
+
+  document.getElementById('btngo').disabled = false;
+  document.getElementById('btnend').disabled = true;
+  document.getElementById('sdot').className = 'dot';
+  document.getElementById('stxt').textContent = 'Inactivo';
+  document.getElementById('sestado').textContent = 'Detenido';
+  document.getElementById('sestado').style.color = 'var(--muted)';
+  log('⏹ Rastreo detenido.');
+}
+
+// ── POSITION ──
+function onPos(pos) {
+  const { latitude:lat, longitude:lng, altitude, accuracy, speed } = pos.coords;
+  updateCount++;
+  document.getElementById('supdates').textContent = updateCount;
+  document.getElementById('clat').textContent = lat.toFixed(6);
+  document.getElementById('clng').textContent = lng.toFixed(6);
+  document.getElementById('calt').textContent = altitude ? `${Math.round(altitude)} m` : 'N/A';
+
+  const am = Math.round(accuracy);
+  document.getElementById('sacc').textContent = `±${am} m`;
+  document.getElementById('afill').style.width = Math.max(0, Math.min(100, 100 - am/5)) + '%';
+  document.getElementById('atxt').textContent = `Precisión: ±${am} metros`;
+
+  if (!marker) { marker = L.marker([lat,lng], {icon:mkIcon}).addTo(map); }
+  else { marker.setLatLng([lat,lng]); }
+  if (map.getZoom() < 15) map.setView([lat,lng], 16);
+  else map.panTo([lat,lng]);
+
+  trailCoords.push([lat,lng]);
+  if (trail) map.removeLayer(trail);
+  if (trailCoords.length > 1) {
+    trail = L.polyline(trailCoords, {color:'#00e5a0', weight:3, opacity:.45, dashArray:'5,7'}).addTo(map);
+  }
+
+  pushLocation(lat, lng, am, altitude, speed);
+
+  if (updateCount === 1) log('📍 Primera ubicación obtenida', `${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+  else if (updateCount % 6 === 0) log('🔄 Ubicación enviada a Firebase', `±${am}m`);
+}
+
+function onErr(e) {
+  document.getElementById('sdot').className = 'dot err';
+  const msgs = { 1:'🔒 Permiso denegado. Permite ubicación en el navegador.', 2:'📡 Posición no disponible.', 3:'⏱ Timeout. Reintentando...' };
+  log(msgs[e.code] || `⚠️ ${e.message}`);
+}
+
+// ── COPY ──
+document.getElementById('copybtn').addEventListener('click', () => {
+  const v = document.getElementById('share-url').value;
+  if (v === 'Inicia el rastreo primero') { log('⚠️ Inicia el rastreo para obtener el enlace.'); return; }
+  navigator.clipboard.writeText(v).then(() => {
+    const b = document.getElementById('copybtn');
+    b.textContent = '✓ Copiado';
+    setTimeout(() => b.textContent = 'Copiar', 2200);
+    log('📋 Enlace copiado al portapapeles.');
+  });
+});
+
+log('👋 Listo. Edita tu nombre y presiona Iniciar.');
+</script>
+</body>
+</html>
